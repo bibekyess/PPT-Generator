@@ -1,13 +1,21 @@
+import Header from '@/components/custom/Header';
+import Projects from '@/components/custom/Projects';
+import PromptBox from '@/components/custom/PromptBox';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
 import { firebaseDb } from '@/configs/firebaseConfig';
 import { useUserDetail, type UserDetail } from '@/contexts/user-detail-context';
 import { useUser } from '@clerk/clerk-react'
 import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { Send } from 'lucide-react';
 import React, { useContext, useEffect } from 'react'
-import { Link, Outlet } from 'react-router-dom'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 
 function Workspace() {
     const { user, isLoaded } = useUser();
     const { userDetail, setUserDetail } = useUserDetail();
+
+    const location = useLocation();
 
     useEffect(() => {
         // Guard clause to handle empty document references
@@ -64,8 +72,15 @@ function Workspace() {
     
     return (
         <div>
-        Workspace
-        <Outlet />
+            <Header />
+            {location.pathname === "/workspace" && (
+                <>
+                    <PromptBox />
+                    {/* <Separator /> */}
+                    <Projects />
+                </>
+            )} 
+            <Outlet />
         </div>
     )
 }
