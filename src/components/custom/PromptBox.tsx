@@ -19,10 +19,46 @@ import { useUserDetail } from "@/contexts/user-detail-context"
 
 import { ArrowUpIcon, PlusIcon } from "lucide-react"
 import { Separator } from "../ui/separator";
+import { useState } from "react";
+import { v4 as uuidv4 } from 'uuid';
+import { doc, setDoc } from "firebase/firestore";
+import { firebaseDb } from "@/configs/firebaseConfig";
+import { useNavigate } from "react-router-dom";
 
 
 function PromptBox() {
     const { userDetail } = useUserDetail();
+    const [ userInput, setUserInput ] = useState<string>();
+    const [ noOfSlider, setNoOfSlider ] = useState<string>('4 to 6');
+    const [ loading, setLoading ] = useState<boolean>(false);
+    const navigate = useNavigate();
+
+    const createAndSaveProject = async() => {
+        setLoading(true)
+        try {
+            // Save the Project to DB
+            const projectId = uuidv4();
+            const payload = {
+                projectId,
+                userInputPrompt: userInput,
+                noOfSlider,
+                createdBy: userDetail?.email,
+                createdAt: Date(),
+            }
+            console.log(`Payload to be saved to db: ${JSON.stringify(payload)}`);
+
+            setDoc(doc(firebaseDb, 'projects', projectId), {...payload});
+
+            // Navigate to the outline section after succesfully saving the project
+            navigate(`/workspace/project/${projectId}/outline`);
+
+        } catch (error) {
+            console.log(error);
+            // toast.error()
+        } finally {
+            setLoading(false);
+        }
+    }
 
     return (
         <div className="w-full flex flex-col items-center justify-center mt-28">
@@ -33,12 +69,14 @@ function PromptBox() {
 
             <InputGroup className="w-3xl m-4">
                 <InputGroupTextarea className="min-h-16 max-h-64"
-                    placeholder="Enter what kind of slider do you want to create?"/>
+                    placeholder="Enter what kind of slider do you want to create?"
+                    onChange={(e) => setUserInput(e.target.value)}    
+                />
                 <InputGroupAddon align="block-end">
                     {/* <InputGroupButton variant="outline" className="rounded-full" size="icon-xs">
                         <PlusIcon />
                     </InputGroupButton> */}
-                    <Select>
+                    <Select onValueChange={(value) => setNoOfSlider(value)}>
                         <SelectTrigger className="w-45">
                             <SelectValue placeholder="Select No. of Sliders" />
                         </SelectTrigger>
@@ -59,7 +97,8 @@ function PromptBox() {
                         variant="default"
                         className="rounded-full"
                         size="icon-xs"
-                        // disabled
+                        disabled={!userInput}
+                        onClick={createAndSaveProject}
                     >
                         <ArrowUpIcon />
                         {/* Screen readers will announce send if someone uses screen read mode */}

@@ -4,16 +4,17 @@ import './index.css'
 import App from './App.tsx'
 import {createBrowserRouter, RouterProvider } from "react-router-dom"
 import Workspace from './workspace/index.tsx'
-import Project from './workspace/project/index.tsx'
 import { ClerkProvider } from '@clerk/clerk-react'
-import { UserDetailContext, type UserDetail } from './contexts/user-detail-context.tsx'
+import { UserDetailContext } from './contexts/user-detail-context.tsx'
+import Outline from './workspace/project/outline/index.tsx'
+import type { UserDetail } from './interface/types.ts'
 
 // Three types of router: static, nested and dynamic
 const router = createBrowserRouter([
   { path: "/", element: <App />},
   { path: "/workspace", element: <Workspace />,
     children: [
-      { path: "project/:projectId", element: <Project />}
+      { path: "project/:projectId/outline", element: <Outline />}
     ]
   }
 ])

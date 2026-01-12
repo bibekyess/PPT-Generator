@@ -1,13 +1,5 @@
-import type { Timestamp } from "firebase/firestore";
+import type { UserDetail } from "@/interface/types";
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
-
-// Define the shape of the User data
-export interface UserDetail {
-    fullName: string | null | undefined;
-    email: string | undefined;
-    createdAt: Date | Timestamp; // Allow both types as the data coming from firebase has Firebase Timestamp
-    credits: number;
-}
 
 // Define the shape of the Context (the data + the setter function)
 interface UserDetailContextType {
