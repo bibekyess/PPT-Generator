@@ -1,15 +1,44 @@
+import OutlineSection from "@/components/custom/OutlineSection";
 import SliderStyle from "@/components/custom/SliderStyle";
-import { firebaseDb } from "@/configs/firebaseConfig";
-import type { ProjectDetail } from "@/interface/types";
-import { doc, getDoc } from "firebase/firestore";
+import { Button } from "@/components/ui/button";
+import { firebaseDb, geminiModel } from "@/configs/firebaseConfig";
+import { DUMMY_OUTLINE, OUTLINE_PROMPT } from "@/configs/prompts";
+import { type DesignStyle, type Outline, type ProjectDetail } from "@/interface/types";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { ArrowRight, Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom"
+
+
 
 function Outline() {
     const { projectId } = useParams();
     const [ projectDetail, setProjectDetail ] = useState<ProjectDetail>();
+    const [ loading, setLoading ] = useState<boolean>(false);
+    const [ dbLoading, setDbLoading ] = useState<boolean>(false);
+    const [ outline, setOutline ] = useState<Outline[]>();
+    const [ selectedStyle, setSelectedStyle ] = useState<DesignStyle | null>(null);
 
     useEffect(() => {
+        const generateSliderOutline = async(projectData: ProjectDetail) => {
+            setLoading(true);
+            // Provide a prompt that contains text
+            const prompt = OUTLINE_PROMPT
+                            .replace('{userInput}', projectData?.userInputPrompt ?? '')
+                            .replace('{noOfSliders}', projectData?.noOfSlider ?? '')
+
+            // To generate text output, call generateContent with the text input
+            const result = await geminiModel.generateContent(prompt);
+
+            const response = result.response;
+            const text = response.text();
+            console.log(text);
+            const rawJSON = text.replace('```json', '').replace('```', '');
+            const jsonData = JSON.parse(rawJSON);
+            setOutline(jsonData)
+            setLoading(false);
+        }
+
         const getProjectDetail = async() => {
             const docRef = doc(firebaseDb, "projects", projectId ?? '');
             const docSnap = await getDoc(docRef);
@@ -21,18 +50,53 @@ function Outline() {
             } else {
                 console.log(`Project Details: ${JSON.stringify(data)}`)
                 setProjectDetail(data);
+                // if (!data?.outline) await generateSliderOutline(data);
+                // FIXME
+                setOutline(JSON.parse(DUMMY_OUTLINE))
             }
         }        
         if (projectId) getProjectDetail();
+
     }, [projectId])
 
 
+    const onOutlineUpdate = (index: string, outlineValue: Outline) => {
+        setOutline((prev) => {
+            return prev?.map((item) => item.slideNo === index ? {...item, ...outlineValue} : item)
+        })    
+    }
+
+    const onGenerateSlider = async() => {
+        setDbLoading(true);
+        const refDoc = doc(firebaseDb, "projects", projectId ?? '');
+        // console.log(`Saving to db: designStyle: ${JSON.stringify(selectedStyle)} and outline: ${JSON.stringify(outline)}`)
+        // Upsert in db (If doc doesn't exist, create one elsewise just add the missing field)
+        await setDoc(refDoc, {
+            designStyle: selectedStyle,
+            outline: outline
+        }, {
+            merge: true
+        })
+        setDbLoading(false);
+
+        // Navigate to the slider-Editor page.
+    }
 
     return (
         <div className="flex justify-center mt-20">
             <div className="max-w-3xl w-full">
                 <h2 className="font-bold text-2xl">Settings and Slider Outline</h2>
-                <SliderStyle />
+                <SliderStyle selectedStyle={selectedStyle} setSelectedStyle={setSelectedStyle} />
+                <OutlineSection loading={loading} outline={outline || []} onOutlineUpdate={onOutlineUpdate}/>
+                
+                {/* left-1/2 moves to the middle of the screen and -translate-x-1/2 is needed to move to the left by 50% of its own width */}
+                <div className="fixed bottom-6 transform left-1/2 -translate-x-1/2">
+                    <Button onClick={onGenerateSlider} disabled={dbLoading || loading}>
+                        {dbLoading && <Loader2Icon className="animate-spin"/>}
+                        Generate Slides <ArrowRight />
+                    </Button>
+                </div>
+                
             </div>
         </div>
     )

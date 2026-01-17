@@ -4,14 +4,16 @@ import DarkSlider from '../../assets/ppt-designs/dark.jpg'
 import PastelSlider from '../../assets/ppt-designs/pastel-ppt.jpg'
 import MinWhiteSlider from '../../assets/ppt-designs/Minimalist-White.jpg'
 import TechSlider from '../../assets/ppt-designs/tech.jpg'
-import { de } from 'date-fns/locale'
 import { useState } from 'react'
+import type { DesignStyle } from '@/interface/types'
 
-function SliderStyle() {
+type SliderStyleProps = {
+    selectedStyle: DesignStyle | null,
+    setSelectedStyle: (style: DesignStyle | null) => void;
+}
+function SliderStyle({ selectedStyle, setSelectedStyle}: SliderStyleProps) {
 
-    const [ selectedStyle, setSelectedStyle ] = useState<string>();
-
-    const designStyles =[
+    const designStyles: DesignStyle[] =[
         {
             "styleName": "Professional Blue 💼",
             "colors": {
@@ -99,8 +101,8 @@ function SliderStyle() {
                 {designStyles.map((design, index) => (
                     <div 
                         key={index}
-                        className={`cursor-pointer ${design.styleName === selectedStyle ? 'p-2 border-2 border-primary rounded-2xl' : ''}`} 
-                        onClick={() => setSelectedStyle(design.styleName)}
+                        className={`cursor-pointer ${design.styleName === selectedStyle?.styleName ? 'p-2 border-2 border-primary rounded-2xl' : ''}`} 
+                        onClick={() => setSelectedStyle(design)}
                     >
                         <img src={design.bannerImage} alt={design.styleName}
                             width={300}
