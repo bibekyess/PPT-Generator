@@ -287,12 +287,19 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
     // Snapshot the HTML before we touch anything.
     const oldHTML = selectedEl.outerHTML;
 
+    console.log(`Old html snippet to be replaced: ${oldHTML}`);
+
     const prompt = `
-      Regenerate or rewrite the following HTML code based on the user instruction:
-      "User Instruction is: ${userAIPrompt}"
-      HTML Code:
+      Regenerate or rewrite the following HTML code based on this user instruction.
+      If user asked to change the image/regenerate the image then make sure to use
+      ImageKit:
+      'https://ik.imagekit.io/ikmedia/ik-genimg-prompt-{imagePrompt}/{altImageName}.jpg'
+      Replace {imagePrompt} with relevant image prompt and altImageName with a random image name.
+      if user want to crop image, or remove background or scale image or optimze image then add image kit ai transfromation by providing ?tr=fo-auto,<other transfromation> etc.
+      "User Instruction is :${userAIPrompt}"
+      HTML code:
       ${oldHTML}
-      Important to give only the HTML code without any explanations or instructions.
+      **Important** to give only the HTML code without any explanations or instructions.
     `;
 
     try {
@@ -323,6 +330,8 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
         .replace(/```$/i, "")
         .trim();
 
+      console.log(`Generated HTML: ${newHTML}`);
+
       const tempDiv = iframe.contentDocument?.createElement("div");
       if (tempDiv) {
         tempDiv.innerHTML = newHTML;
@@ -340,6 +349,8 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           selectedElRef.current = newNode;
           newNode.style.outline = "2px solid blue";
           newNode.setAttribute("contenteditable", "true");
+
+          console.log(`Element replaced successfully!`)
 
           // Save the updated HTML (outlines already stripped on the old node;
           // getCleanInnerHTML will strip the new selection outline too).
