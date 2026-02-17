@@ -1,0 +1,5 @@
+const MAX_SLIDES_TO_GENERATE = 5;
+
+export {
+    MAX_SLIDES_TO_GENERATE
+}

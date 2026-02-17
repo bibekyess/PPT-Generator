@@ -8,13 +8,16 @@ import { ClerkProvider } from '@clerk/clerk-react'
 import { UserDetailContext } from './contexts/user-detail-context.tsx'
 import Outline from './workspace/project/outline/index.tsx'
 import type { UserDetail } from './interface/types.ts'
+import Editor from './workspace/project/editor/index.tsx'
 
 // Three types of router: static, nested and dynamic
 const router = createBrowserRouter([
   { path: "/", element: <App />},
   { path: "/workspace", element: <Workspace />,
     children: [
-      { path: "project/:projectId/outline", element: <Outline />}
+      { path: "project/:projectId/outline", element: <Outline />},
+      { path: "project/:projectId/editor", element: <Editor />},
+
     ]
   }
 ])

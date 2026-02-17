@@ -7,7 +7,7 @@ import { type DesignStyle, type Outline, type ProjectDetail } from "@/interface/
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { ArrowRight, Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom"
+import { useNavigate, useParams } from "react-router-dom"
 
 
 
@@ -18,6 +18,7 @@ function Outline() {
     const [ dbLoading, setDbLoading ] = useState<boolean>(false);
     const [ outline, setOutline ] = useState<Outline[]>();
     const [ selectedStyle, setSelectedStyle ] = useState<DesignStyle | null>(null);
+    const navigate = useNavigate();
 
     useEffect(() => {
         const generateSliderOutline = async(projectData: ProjectDetail) => {
@@ -50,9 +51,20 @@ function Outline() {
             } else {
                 console.log(`Project Details: ${JSON.stringify(data)}`)
                 setProjectDetail(data);
-                // if (!data?.outline) await generateSliderOutline(data);
-                // FIXME
-                setOutline(JSON.parse(DUMMY_OUTLINE))
+                const viteDummyMode = import.meta.env.VITE_DUMMY_MODE;
+                console.log(`VITE_DUMMY_MODE: ${viteDummyMode}`);
+                if (viteDummyMode === 'true') {
+                    setOutline(JSON.parse(DUMMY_OUTLINE))
+                } else {
+                    console.log(`Existing data outline: ${data?.outline}`)
+                    if (!data?.outline) {
+                        console.log('Generating slider outline');
+                        await generateSliderOutline(data);
+                    } else {
+                        setOutline(data?.outline);
+                    }
+                }
+
             }
         }        
         if (projectId) getProjectDetail();
@@ -80,6 +92,8 @@ function Outline() {
         setDbLoading(false);
 
         // Navigate to the slider-Editor page.
+        navigate(`/workspace/project/${projectId}/editor`);
+
     }
 
     return (

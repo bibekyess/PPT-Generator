@@ -14,7 +14,13 @@ export interface ProjectDetail {
     noOfSlider: string,
     createdBy: string | undefined,
     createdAt: Date | Timestamp; // Allow both types as the data coming from firebase has Firebase Timestamp
-    outline: Outline[]
+    outline: Outline[],
+    sliders: Sliders[],
+    designStyle: DesignStyle
+}
+
+export interface Sliders {
+  code: string
 }
 
 export interface Outline {
