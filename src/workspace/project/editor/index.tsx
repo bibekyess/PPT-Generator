@@ -2,13 +2,14 @@ import OutlineSection from "@/components/custom/OutlineSection"
 import SliderFrame from "@/components/custom/SliderFrame"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { MAX_SLIDES_TO_GENERATE } from "@/configs/aiConfig"
-import { firebaseDb, geminiLiveModel } from "@/configs/firebaseConfig"
+import { firebaseDb } from "@/configs/firebaseConfig"
 import { DUMMY_SLIDER, SLIDER_PROMPT } from "@/configs/prompts"
-import type { Outline, ProjectDetail, Sliders } from "@/interface/types"
+import type { ProjectDetail, Sliders } from "@/interface/types"
 import { doc, getDoc, setDoc } from "firebase/firestore"
 import { InfoIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams } from "react-router-dom"
+import { toast } from "sonner"
 
 function Editor() {
   const { projectId } = useParams();
@@ -17,7 +18,6 @@ function Editor() {
   const [ sliders, setSliders ] = useState<Sliders[] | []>([])
   const [ slidesUpdatedAt, setSlidesUpdatedAt ] = useState<number>();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [downloadLoading, setDownloadLoading] = useState<boolean>(false);
 
   useEffect(() => {
     const getProjectDetail = async() => {
@@ -38,96 +38,9 @@ function Editor() {
     if (projectId) getProjectDetail();
   }, [projectId])
 
-  const generateSlides = async() => {
-    if (!projectDetail?.outline || projectDetail.outline.length === 0) return;
-
-    console.log('Starting slide generation');
-
-    const viteDummyMode = import.meta.env.VITE_DUMMY_MODE;
-    if (viteDummyMode === 'true') {
-      setSliders(projectDetail.outline.map(() => { return {code: DUMMY_SLIDER} }));
-      setSlidesUpdatedAt(Date.now());
-    } else {
-      // Optional: Initialize sliders with all empty states
-      setSliders(projectDetail.outline.map(() => { return {code: ""} }));
-      
-      for (let index=0; index < projectDetail.outline.length && index < (MAX_SLIDES_TO_GENERATE ?? 1000); index++) {
-        const metaData = projectDetail.outline[index];
-        const prompt = SLIDER_PROMPT  
-          .replace("{DESIGN_STYLE}", projectDetail?.designStyle?.designGuide ?? "")
-          .replace("{COLORS_CODE}", JSON.stringify(projectDetail?.designStyle?.colors))
-          .replace("{METADATA}", JSON.stringify(metaData));
-  
-        console.log(`Generating slide: ${index+1}`);
-        
-        await vllmSlideCall(prompt, index); // wait for one slide to finish before calling next
-        console.log(`Finished slide: ${index+1}`);
-  
-        // This makes sure that as soon as the single slide is generated it is updated to the db
-        setSlidesUpdatedAt(Date.now());
-      }
-    }
-    
-
-    console.log("All slides generated");
-
-    // Toggle this on to save to db after all slides are generated
-    // For now, it is saved after each slide is generated
-    // setSlidesUpdatedAt(Date.now());
-  }
-
-  useEffect(() => {
-    if (projectDetail && !projectDetail?.sliders?.length) {
-        generateSlides();
-    } else {
-        setSliders(projectDetail?.sliders ?? [])
-    }
-}, [projectDetail])
 
 
-
-  const geminiSlideCall = async (prompt: string, index: number) => {
-    try {
-      const session = await geminiLiveModel.connect();
-      await session.send(prompt);
-
-      let text = "";
-
-      // Read stream
-      for await (const message of session.receive()) {
-          if (message.type === "serverContent") {
-              const parts = message.modelTurn?.parts;
-              if (parts && parts.length > 0) {
-                  text += parts?.map((p) => p.text).join("");
-
-                  const finalText = text
-                      .replace(/```html/g, "")
-                      .replace(/```/g, "")
-                      .trim();
-
-                  // Live update the slider
-                  setSliders((prev: Sliders[]) => {
-                      const updated = prev ? [...prev] : [];
-                      updated[index] = { code: finalText };
-                      return updated;
-                  });
-              }
-
-              if (message.turnComplete) {
-                  console.log("✅ Slide", index + 1, "complete");
-                  break; // important: exit loop when done
-              }
-          }
-      }
-
-      session.close();
-      
-    } catch (error) {
-      console.error("❌ Error generating slide", index + 1, error);
-    }
-  }
-
-  const vllmSlideCall = async (prompt: string, index: number) => {
+  const vllmSlideCall = useCallback(async (prompt: string, index: number) => {
     try {
       const customEndpoint = import.meta.env.VITE_CUSTOM_LLM_ENDPOINT;
       const response = await fetch(`${customEndpoint}/chat/completions`, {
@@ -148,16 +61,40 @@ function Editor() {
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
       let fullText = "";
+      let lastUiUpdate = 0;
+      let scheduled = false;
+      let pendingFinalText = "";
+
+      const flush = () => {
+        scheduled = false;
+        lastUiUpdate = Date.now();
+        const finalText = pendingFinalText;
+        setSliders((prev: Sliders[]) => {
+          const updated = prev ? [...prev] : [];
+          updated[index] = { code: finalText };
+          return updated;
+        });
+      };
+
+      const scheduleFlush = () => {
+        if (scheduled) return;
+        scheduled = true;
+        if (typeof window !== "undefined" && "requestAnimationFrame" in window) {
+          window.requestAnimationFrame(flush);
+        } else {
+          setTimeout(flush, 0);
+        }
+      };
 
       while (true) {
         const { done, value } = await reader!.read();
         if (done) break;
 
         const chunk = decoder.decode(value, { stream: true });
-        
+
         // OpenAI format sends data as: data: {"choices": [{"delta": {"content": "..."}}]}
         const lines = chunk.split("\n").filter(line => line.trim() !== "");
-        
+
         for (const line of lines) {
           const message = line.replace(/^data: /, "");
           if (message === "[DONE]") break;
@@ -175,24 +112,75 @@ function Editor() {
                 .replace(/```/g, "")
                 .trim();
 
-              setSliders((prev: Sliders[]) => {
-                const updated = prev ? [...prev] : [];
-                updated[index] = { code: finalText };
-                return updated;
-              });
+              // Live update (throttled) to avoid excessive re-renders.
+              pendingFinalText = finalText;
+              if (Date.now() - lastUiUpdate > 120) scheduleFlush();
             }
-          } catch (e) {
+          } catch {
             // Sometimes chunks are partial JSON, we ignore and wait for the next
           }
         }
       }
+
+      pendingFinalText = fullText
+        .replace(/```html/g, "")
+        .replace(/```/g, "")
+        .trim();
+      scheduleFlush();
 
       console.log("✅ Slide", index + 1, "complete");
 
     } catch (error) {
       console.error("❌ Error calling vLLM for slide", index + 1, error);
     }
-  };
+  }, []);
+
+  const generateSlides = useCallback(async(detail: ProjectDetail) => {
+    if (!detail?.outline || detail.outline.length === 0) return;
+
+    console.log('Starting slide generation');
+
+    const viteDummyMode = import.meta.env.VITE_DUMMY_MODE;
+    if (viteDummyMode === 'true') {
+      setSliders(detail.outline.map(() => { return {code: DUMMY_SLIDER} }));
+      setSlidesUpdatedAt(Date.now());
+    } else {
+      // Optional: Initialize sliders with all empty states
+      setSliders(detail.outline.map(() => { return {code: ""} }));
+
+      for (let index=0; index < detail.outline.length && index < (MAX_SLIDES_TO_GENERATE ?? 1000); index++) {
+        const metaData = detail.outline[index];
+        const prompt = SLIDER_PROMPT
+          .replace("{DESIGN_STYLE}", detail?.designStyle?.designGuide ?? "")
+          .replace("{COLORS_CODE}", JSON.stringify(detail?.designStyle?.colors))
+          .replace("{METADATA}", JSON.stringify(metaData));
+
+        console.log(`Generating slide: ${index+1}`);
+
+        await vllmSlideCall(prompt, index); // wait for one slide to finish before calling next
+        console.log(`Finished slide: ${index+1}`);
+
+        // This makes sure that as soon as the single slide is generated it is updated to the db
+        setSlidesUpdatedAt(Date.now());
+      }
+    }
+
+
+    console.log("All slides generated");
+    toast.success('All Slides are generated succesfully.')
+
+    // Toggle this on to save to db after all slides are generated
+    // For now, it is saved after each slide is generated
+    // setSlidesUpdatedAt(Date.now());
+  }, [vllmSlideCall])
+
+  useEffect(() => {
+    if (projectDetail && !projectDetail?.sliders?.length) {
+      void generateSlides(projectDetail);
+    } else {
+      setSliders(projectDetail?.sliders ?? [])
+    }
+  }, [projectDetail, generateSlides])
 
 
   useEffect(() => {
@@ -205,12 +193,12 @@ function Editor() {
       })
     }
 
-    if (slidesUpdatedAt) {
+    if (slidesUpdatedAt && projectId) {
       saveSlides();
     }
-  }, [slidesUpdatedAt])
+  }, [projectId, slidesUpdatedAt, sliders])
 
-  const updateSliderCode = (updatedSlideCode: string, index: number) => {
+  const updateSliderCode = useCallback((index: number, updatedSlideCode: string) => {
     setSliders((prev: Sliders[]) => {
       const updated = [...prev]
       updated[index] = {
@@ -220,11 +208,7 @@ function Editor() {
       return updated;
     });
     setSlidesUpdatedAt(Date.now());
-  }
-
-  const exportAllIframesToPPT = async () => {
-    return "TO BE IMPLEMENTED"
-  }
+  }, [])
 
   return (
     <div>
@@ -250,10 +234,11 @@ function Editor() {
         <div className="col-span-3 h-screen overflow-auto" ref={containerRef}>
           {sliders?.map((slide: Sliders, index: number) => (
             <SliderFrame 
+              index={index}
               slide={slide}
               key={index}
               colors={projectDetail?.designStyle?.colors ?? null}
-              setUpdateSlider={(updateSlideCode: string) => updateSliderCode(updateSlideCode, index)}
+              onUpdateSlider={updateSliderCode}
             />
           ))}
         </div>

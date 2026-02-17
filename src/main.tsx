@@ -9,6 +9,7 @@ import { UserDetailContext } from './contexts/user-detail-context.tsx'
 import Outline from './workspace/project/outline/index.tsx'
 import type { UserDetail } from './interface/types.ts'
 import Editor from './workspace/project/editor/index.tsx'
+import { Toaster } from './components/ui/sonner.tsx'
 
 // Three types of router: static, nested and dynamic
 const router = createBrowserRouter([
@@ -36,6 +37,7 @@ export function Root() {
     <ClerkProvider publishableKey={PUBLISHABLE_KEY}>
       <UserDetailContext.Provider value={{ userDetail, setUserDetail }}>
         <RouterProvider router={router}/>
+        <Toaster />
       </UserDetailContext.Provider>
     </ClerkProvider>
   )
