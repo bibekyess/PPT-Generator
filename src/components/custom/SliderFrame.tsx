@@ -14,6 +14,31 @@ type SliderFrameProps = {
 
 const IFRAME_ROOT_ID = "__ppt_slide_root__";
 
+// Strips any editor outline styles before we read innerHTML back.
+// This prevents baked-in "outline: 2px solid blue" from being saved
+// and re-rendered on the next postMessage update.
+function getCleanInnerHTML(doc: Document): string {
+  const root = doc.getElementById(IFRAME_ROOT_ID);
+  if (!root) return doc.body.innerHTML;
+
+  // Temporarily remove outline from every element that has one set by us.
+  const styled = root.querySelectorAll<HTMLElement>('[style*="outline"]');
+  const saved: { el: HTMLElement; outline: string }[] = [];
+  styled.forEach((el) => {
+    saved.push({ el, outline: el.style.outline });
+    el.style.outline = "";
+  });
+
+  const html = root.innerHTML;
+
+  // Restore so the UI doesn't flicker.
+  saved.forEach(({ el, outline }) => {
+    el.style.outline = outline;
+  });
+
+  return html;
+}
+
 function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps) {
   
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -72,6 +97,18 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
     if (!win) return;
     win.postMessage({ type: "PPT_SLIDE_UPDATE", code }, "*");
   };
+
+  // Helper: deselect whatever is currently selected, cleaning up all visual
+  // indicators and DOM attributes. Safe to call even when nothing is selected.
+  const clearSelection = () => {
+    const el = selectedElRef.current;
+    if (el) {
+      el.style.outline = "";
+      el.removeAttribute("contenteditable");
+    }
+    selectedElRef.current = null;
+    setCardPosition(null);
+  };
   
   useEffect(() => {
       const iframe = iframeRef.current;
@@ -84,7 +121,6 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
       doc.close();
 
       let hoverEl: HTMLElement | null = null;
-      let selectedEl: HTMLElement | null = null;
 
       const pickEditableTarget = (el: HTMLElement) => {
         // Avoid selecting the iframe document container itself.
@@ -104,7 +140,8 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
       };
 
       const handleMouseOver = (e: MouseEvent) => {
-          if (selectedEl) return;
+          // Don't show hover outline when something is already selected.
+          if (selectedElRef.current) return;
           const target = e.target as HTMLElement;
           if (hoverEl && hoverEl !== target) hoverEl.style.outline = "";
           hoverEl = target;
@@ -112,7 +149,7 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
       };
 
       const handleMouseOut = () => {
-          if (selectedEl) return;
+          if (selectedElRef.current) return;
           if (hoverEl) {
               hoverEl.style.outline = "";
               hoverEl = null;
@@ -124,62 +161,56 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           const target = pickEditableTarget(rawTarget);
           if (!target) return;
 
-          if (selectedEl && selectedEl !== target) {
-              selectedEl.style.outline = '';
-              selectedEl.removeAttribute('contenteditable')
+          const prevSelected = selectedElRef.current;
+
+          // If clicking the same element, do nothing.
+          if (prevSelected === target) return;
+
+          // Deselect the previously selected element before selecting the new one.
+          if (prevSelected) {
+            prevSelected.style.outline = "";
+            prevSelected.removeAttribute("contenteditable");
           }
 
-          selectedEl = target;
+          // Clear the hover outline since we're now selecting.
+          if (hoverEl) {
+            hoverEl.style.outline = "";
+            hoverEl = null;
+          }
 
+          // Select the new element.
           selectedElRef.current = target;
+          target.style.outline = "2px solid blue";
+          target.setAttribute("contenteditable", "true");
+          target.focus();
 
-
-          if (selectedEl && selectedEl !== target) {
-              selectedEl.style.outline = "";
-              selectedEl.removeAttribute("contenteditable");
-          }
-
-          selectedEl = target;
-          selectedEl.style.outline = "2px solid blue";
-          selectedEl.setAttribute("contenteditable", "true");
-          selectedEl.focus();
-
-          console.log("Selected element:", selectedEl);
-          // ✅ Attach blur event dynamically
-          // selectedEl?.addEventListener("blur", handleBlur);
-
-          // ✅ Calculate position relative to iframe container
+          // Calculate position relative to the wrapper div, not the viewport,
+          // so the FloatingActionTool is positioned correctly even after scroll.
           const rect = target.getBoundingClientRect();
           const iframeRect = iframe.getBoundingClientRect();
           const wrapperRect = wrapperRef.current?.getBoundingClientRect();
 
-          // Position relative to wrapper so the overlay isn't clipped weirdly.
           const baseLeft = wrapperRect ? (iframeRect.left - wrapperRect.left) : 0;
-          const baseTop = wrapperRect ? (iframeRect.top - wrapperRect.top) : 0;
+          const baseTop  = wrapperRect ? (iframeRect.top  - wrapperRect.top)  : 0;
 
           setCardPosition({
             x: baseLeft + rect.left + rect.width / 2,
-            y: baseTop + rect.bottom
-          })
-
+            y: baseTop  + rect.bottom
+          });
       };
 
       const handleBlur = () => {
+          const selectedEl = selectedElRef.current;
           if (selectedEl) {
-              console.log("Final edited element:", selectedEl.outerHTML);
-              const updatedSliderCode = iframe.contentDocument?.body?.innerHTML
-              console.log(updatedSliderCode);
-              onUpdateSlider(index, updatedSliderCode ?? "")
+              // Strip outlines before capturing HTML so they don't get baked in.
+              const updatedSliderCode = getCleanInnerHTML(iframe.contentDocument!);
+              onUpdateSlider(index, updatedSliderCode);
           }
       };
 
       const handleKeyDown = (e: KeyboardEvent) => {
-          if (e.key === "Escape" && selectedEl) {
-              selectedEl.style.outline = "";
-              selectedEl.removeAttribute("contenteditable");
-              selectedEl.removeEventListener("blur", handleBlur);
-              selectedEl = null;
-
+          if (e.key === "Escape" && selectedElRef.current) {
+              clearSelection();
           }
       };
 
@@ -192,6 +223,7 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
         liveDoc.addEventListener("mouseover", handleMouseOver, true);
         liveDoc.addEventListener("mouseout", handleMouseOut, true);
         liveDoc.addEventListener("click", handleClick, true);
+        liveDoc.addEventListener("blur", handleBlur, true);
         liveDoc.addEventListener("keydown", handleKeyDown, true);
       };
 
@@ -202,15 +234,19 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
         liveDoc.removeEventListener("mouseover", handleMouseOver, true);
         liveDoc.removeEventListener("mouseout", handleMouseOut, true);
         liveDoc.removeEventListener("click", handleClick, true);
+        liveDoc.removeEventListener("blur", handleBlur, true);
         liveDoc.removeEventListener("keydown", handleKeyDown, true);
       };
 
       const attachTimer = window.setTimeout(attach, 0);
 
-      // ✅ Cleanup listeners on unmount
+      // Cleanup listeners on unmount
       return () => {
           window.clearTimeout(attachTimer);
           detach();
+          // Also clear any lingering selection state when the effect re-runs
+          // (e.g. when iframeBootstrapHtml changes and the doc is rewritten).
+          selectedElRef.current = null;
       };
   }, [iframeBootstrapHtml, index, onUpdateSlider]);
 
@@ -239,17 +275,18 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
   }, [iframeReady, slide?.code]);
 
   const handleAIChange = async (userAIPrompt: string) => {
-    console.log(userAIPrompt);
     setLoading(true);
-    const selectedEl = selectedElRef.current;
     const iframe = iframeRef.current;
+    const selectedEl = selectedElRef.current;
 
-    if (!selectedEl || !iframe) return;
+    if (!selectedEl || !iframe) {
+      setLoading(false);
+      return;
+    }
 
-    // Get the current HTML of the selected element
+    // Snapshot the HTML before we touch anything.
     const oldHTML = selectedEl.outerHTML;
 
-    // Build AI prompt
     const prompt = `
       Regenerate or rewrite the following HTML code based on the user instruction:
       "User Instruction is: ${userAIPrompt}"
@@ -264,44 +301,50 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          // "Authorization": "Bearer YOUR_TOKEN" // Uncomment if your vLLM has an API key
         },
         body: JSON.stringify({
-          model: "default-model", // e.g., "meta-llama/Llama-3-8B-Instruct"
+          model: "default-model",
           messages: [{ role: "user", content: prompt }, { role: "user", content: "/no_think"}],
-          stream: false, // no need to stream for this case
+          stream: false,
         }),
       });
 
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
       const apiResult = await response.json();
-      console.log(apiResult);
-      // The API result is already parsed as JSON (apiResult). Typically, with OpenAI-compatible chat completions, the final text is in apiResult.choices[0].message.content.
+
       let newHTML = (apiResult.choices?.[0]?.message?.content ?? "").trim();
 
-      // We are using qwen thinking models so lets do this postprocessing as a safety
-      // 1️⃣ Remove <think>...</think> blocks
+      // Remove <think>...</think> blocks (Qwen thinking models).
       newHTML = newHTML.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
-      // 2️⃣ Remove ```html code fences
+      // Remove ```html code fences.
       newHTML = newHTML
         .replace(/^```html\s*/i, "")
         .replace(/```$/i, "")
         .trim();
 
-
-      console.log(newHTML)
-
-      // ✅ Replace only the selected element
       const tempDiv = iframe.contentDocument?.createElement("div");
       if (tempDiv) {
         tempDiv.innerHTML = newHTML;
-        const newNode = tempDiv.firstElementChild;
+        const newNode = tempDiv.firstElementChild as HTMLElement | null;
 
         if (newNode && selectedEl.parentNode) {
+          // ✅ Clear the outline on the OLD node before replacing it so that
+          //    the style isn't baked into the saved HTML.
+          selectedEl.style.outline = "";
+          selectedEl.removeAttribute("contenteditable");
+
           selectedEl.parentNode.replaceChild(newNode, selectedEl);
-          selectedElRef.current = newNode as HTMLElement;
-          console.log("✅ Element replaced successfully");
+
+          // Point the ref at the new node and apply selection styling to it.
+          selectedElRef.current = newNode;
+          newNode.style.outline = "2px solid blue";
+          newNode.setAttribute("contenteditable", "true");
+
+          // Save the updated HTML (outlines already stripped on the old node;
+          // getCleanInnerHTML will strip the new selection outline too).
+          const updatedCode = getCleanInnerHTML(iframe.contentDocument!);
+          onUpdateSlider(index, updatedCode);
         }
       }
     } catch (err) {
@@ -309,7 +352,7 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
     } finally {
       setLoading(false);
     }
-  }
+  };
 
 
   return (
@@ -317,17 +360,20 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           <iframe
               ref={iframeRef}
               className="w-[800px] h-[500px] border-0 rounded-2xl"
-              sandbox="allow-scripts allow-same-origin allow-modals allow-forms allow-popups" // ✅ full sandbox permissions
+              sandbox="allow-scripts allow-same-origin allow-modals allow-forms allow-popups"
               onLoad={() => setIframeReady(true)}
           />
 
           <FloatingActionTool
-            position={cardPosition} onClose={() => setCardPosition(null)}
+            position={cardPosition}
+            onClose={() => {
+              clearSelection();
+            }}
             loading={loading}
             handleAIChange={handleAIChange}
-            />
+          />
       </div>
   );
 
 }
-export default React.memo(SliderFrame)
+export default React.memo(SliderFrame);
