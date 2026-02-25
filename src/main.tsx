@@ -10,6 +10,7 @@ import Outline from './workspace/project/outline/index.tsx'
 import type { UserDetail } from './interface/types.ts'
 import Editor from './workspace/project/editor/index.tsx'
 import { Toaster } from './components/ui/sonner.tsx'
+import Pricing from './workspace/pricing/index.tsx'
 
 // Three types of router: static, nested and dynamic
 const router = createBrowserRouter([
@@ -18,6 +19,7 @@ const router = createBrowserRouter([
     children: [
       { path: "project/:projectId/outline", element: <Outline />},
       { path: "project/:projectId/editor", element: <Editor />},
+      { path: "pricing", element: <Pricing />},
 
     ]
   }

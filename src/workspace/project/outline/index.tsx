@@ -1,9 +1,12 @@
+import CreateLimitDialog from "@/components/custom/CreateLimitDialog";
 import OutlineSection from "@/components/custom/OutlineSection";
 import SliderStyle from "@/components/custom/SliderStyle";
 import { Button } from "@/components/ui/button";
 import { firebaseDb, geminiModel } from "@/configs/firebaseConfig";
 import { DUMMY_OUTLINE, OUTLINE_PROMPT } from "@/configs/prompts";
-import { type DesignStyle, type Outline, type ProjectDetail } from "@/interface/types";
+import { useUserDetail } from "@/contexts/user-detail-context";
+import { type DesignStyle, type Outline, type ProjectDetail, type UserDetail } from "@/interface/types";
+import { useAuth } from "@clerk/clerk-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { ArrowRight, Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -14,11 +17,18 @@ import { useNavigate, useParams } from "react-router-dom"
 function Outline() {
     const { projectId } = useParams();
     const [ projectDetail, setProjectDetail ] = useState<ProjectDetail>();
+    const { userDetail, setUserDetail } = useUserDetail();
     const [ loading, setLoading ] = useState<boolean>(false);
     const [ dbLoading, setDbLoading ] = useState<boolean>(false);
     const [ outline, setOutline ] = useState<Outline[]>();
     const [ selectedStyle, setSelectedStyle ] = useState<DesignStyle | null>(null);
+    const [ openAlert, setOpenAlert ] = useState<boolean>(false);
     const navigate = useNavigate();
+
+    const { has } = useAuth();
+    const hasUnlimitedAccess = has && has({ plan: 'unlimited' });
+    console.log(hasUnlimitedAccess);
+
 
     useEffect(() => {
         const generateSliderOutline = async(projectData: ProjectDetail) => {
@@ -79,6 +89,13 @@ function Outline() {
     }
 
     const onGenerateSlider = async() => {
+
+        if (userDetail?.credits <= 0 && !hasUnlimitedAccess) {
+            // Alert Dialog
+            setOpenAlert(true);
+            return;
+
+        }
         setDbLoading(true);
         const refDoc = doc(firebaseDb, "projects", projectId ?? '');
         // console.log(`Saving to db: designStyle: ${JSON.stringify(selectedStyle)} and outline: ${JSON.stringify(outline)}`)
@@ -89,6 +106,22 @@ function Outline() {
         }, {
             merge: true
         })
+
+        if (!hasUnlimitedAccess) { 
+            await setDoc(doc(firebaseDb, "users", userDetail?.email ?? ''), 
+            {
+                credits: userDetail?.credits - 1
+            }, {
+                merge: true
+            });
+
+            setUserDetail((prev: any) => ({
+                 ...prev,
+                 credits: userDetail?.credits -1
+             }))
+        }
+
+
         setDbLoading(false);
 
         // Navigate to the slider-Editor page.
@@ -110,6 +143,8 @@ function Outline() {
                         Generate Slides <ArrowRight />
                     </Button>
                 </div>
+
+                <CreateLimitDialog openAlert={openAlert} setOpenAlert={setOpenAlert} />
                 
             </div>
         </div>
