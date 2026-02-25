@@ -279,200 +279,298 @@ function Editor() {
     setSlidesUpdatedAt(Date.now());
   }, [])
 
-  // Helper function to process a text element and add it to the slide
-  const addTextElement = (
+
+  // ===============================
+  // 🎨 COLOR UTILITIES
+  // ===============================
+
+  function cssColorToPptxHex(color: string): string {
+    if (!color) return "000000";
+
+    if (color.startsWith("#")) {
+      return color.replace("#", "");
+    }
+
+    if (color.startsWith("rgb")) {
+      const match = color.match(/\d+/g);
+      if (match) {
+        const [r, g, b] = match.map(Number);
+        return ((r << 16) | (g << 8) | b)
+          .toString(16)
+          .padStart(6, "0")
+          .toUpperCase();
+      }
+    }
+
+    return "000000";
+  }
+
+
+  // ===============================
+  // 🎨 BACKGROUND PARSER
+  // ===============================
+
+  function getElementBackground(element: HTMLElement) {
+    const style = window.getComputedStyle(element);
+    const bgColor = style.backgroundColor;
+    const bgImage = style.backgroundImage;
+
+    // Solid color
+    if (
+      bgColor &&
+      bgColor !== "rgba(0, 0, 0, 0)" &&
+      bgColor !== "transparent"
+    ) {
+      return {
+        type: "solid",
+        color: cssColorToPptxHex(bgColor),
+      };
+    }
+
+    // Gradient
+    if (bgImage && bgImage.includes("gradient")) {
+      return {
+        type: "gradient",
+        value: bgImage,
+      };
+    }
+
+    return null;
+  }
+
+  function resolveCssColor(color: string, element: HTMLElement): string {
+    if (color.startsWith("var(")) {
+      const varName = color.match(/var\((--[^)]+)\)/)?.[1];
+      if (!varName) return "000000";
+
+      const resolved = getComputedStyle(element).getPropertyValue(varName);
+      return cssColorToPptxHex(resolved.trim());
+    }
+
+    return cssColorToPptxHex(color);
+  }
+
+  function parseCssGradientToPptx(bgImage: string, element: HTMLElement) {
+    const rawColors = bgImage
+      .replace(/linear-gradient|\(|\)/g, "")
+      .split(",")
+      .slice(1) // remove direction
+      .map(c => c.trim());
+
+    if (rawColors.length < 2) return null;
+
+    const stops = rawColors.map((c, i) => ({
+      color: resolveCssColor(c, element),
+      position: i === 0 ? 0 : 100,
+    }));
+
+    return {
+      gradient: "linear",
+      stops,
+      angle: 45,
+    };
+  }
+
+
+
+  // ===============================
+  // ✍️ TEXT STYLE UTILITIES
+  // ===============================
+
+  function getFontSize(element: HTMLElement): number {
+    const px = parseFloat(window.getComputedStyle(element).fontSize);
+    return Math.round(px * 0.75); // px → pt
+  }
+
+  function getTextColor(element: HTMLElement): string {
+    const color = window.getComputedStyle(element).color;
+    return cssColorToPptxHex(color);
+  }
+
+  function isBold(element: HTMLElement): boolean {
+    const weight = window.getComputedStyle(element).fontWeight;
+    return parseInt(weight) >= 600 || weight === "bold";
+  }
+
+  function isItalic(element: HTMLElement): boolean {
+    return window.getComputedStyle(element).fontStyle === "italic";
+  }
+
+
+
+  // ===============================
+  // 📐 POSITION CALCULATOR
+  // ===============================
+
+  function getElementBounds(element: HTMLElement, container: HTMLElement) {
+    const containerRect = container.getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+
+    const slideWidth = 10;
+    const slideHeight = 5.625;
+
+    return {
+      x: ((rect.left - containerRect.left) / containerRect.width) * slideWidth,
+      y: ((rect.top - containerRect.top) / containerRect.height) * slideHeight,
+      w: (rect.width / containerRect.width) * slideWidth,
+      h: (rect.height / containerRect.height) * slideHeight,
+    };
+  }
+
+
+  // ===============================
+  // 🟦 SHAPE RENDERER
+  // ===============================
+
+  function addShapeElement(
     slide: any,
     element: HTMLElement,
     container: HTMLElement
-  ) => {
-    const text = element.textContent?.trim() || '';
-    if (!text) return;
-
+  ) {
     const bounds = getElementBounds(element, container);
-    const fontSize = getFontSize(element);
-    const color = getTextColor(element);
-    const bold = isBold(element);
-    const italic = isItalic(element);
+    const bg = getElementBackground(element);
+    if (!bg) return;
 
-    // Determine text alignment
-    const textAlign = window.getComputedStyle(element).textAlign;
-    let align: 'left' | 'center' | 'right' = 'left';
-    if (textAlign === 'center') align = 'center';
-    else if (textAlign === 'right') align = 'right';
+    if (bg.type === "solid") {
+      slide.addShape("rect", {
+        ...bounds,
+        fill: { color: bg.color },
+        line: { type: "none" },
+      });
+    }
 
-    slide.addText(text, {
-      x: bounds.x,
-      y: bounds.y,
-      w: bounds.w,
-      h: bounds.h,
-      fontSize: fontSize,
-      color: color,
-      bold: bold,
-      italic: italic,
-      align: align,
-      valign: 'top',
-    });
-  };
+    if (bg.type === "gradient") {
+      const parsed = parseCssGradientToPptx(bg.value);
+      if (!parsed) return;
 
-  // Helper to add images to slide
-  const addImageElement = async (
+      slide.addShape("rect", {
+        ...bounds,
+        fill: {
+          type: "gradient",
+          gradient: parsed.gradient,
+          stops: parsed.stops,
+          angle: parsed.angle,
+        },
+        line: { type: "none" },
+      });
+    }
+  }
+
+
+  // ===============================
+  // 🖼 IMAGE RENDERER
+  // ===============================
+
+  async function addImageElement(
     slide: any,
     element: HTMLImageElement,
     container: HTMLElement
-  ) => {
+  ) {
+    const bounds = getElementBounds(element, container);
     const src = element.src;
     if (!src) return;
 
-    const bounds = getElementBounds(element, container);
+    slide.addImage({
+      path: src,
+      ...bounds,
+    });
+  }
 
-    try {
-      // For data URLs, use directly
-      if (src.startsWith('data:')) {
-        slide.addImage({
-          data: src,
-          x: bounds.x,
-          y: bounds.y,
-          w: bounds.w,
-          h: bounds.h,
-        });
-      } else {
-        // For external URLs, try to fetch and convert to data URL
-        // Note: This may fail due to CORS
-        slide.addImage({
-          path: src,
-          x: bounds.x,
-          y: bounds.y,
-          w: bounds.w,
-          h: bounds.h,
-        });
-      }
-    } catch (err) {
-      console.warn(`Could not add image: ${src}`, err);
-    }
-  };
 
-  // Helper to add shapes (rectangles, etc.)
-  const addShapeElement = (
+  // ===============================
+  // 📝 TEXT RENDERER
+  // ===============================
+
+  function addTextElement(
     slide: any,
     element: HTMLElement,
     container: HTMLElement
-  ) => {
-    const bounds = getElementBounds(element, container);
-    const bgColor = getBackgroundColor(element);
+  ) {
+    if (!element.textContent?.trim()) return;
 
-    if (bgColor) {
-      slide.addShape('rect', {
-        x: bounds.x,
-        y: bounds.y,
-        w: bounds.w,
-        h: bounds.h,
-        fill: { color: bgColor },
-        line: { type: 'none' },
-      });
-    }
-  };
+    const bounds = getElementBounds(element, container);
+
+    const textAlign = window.getComputedStyle(element).textAlign;
+    let align: "left" | "center" | "right" = "left";
+    if (textAlign === "center") align = "center";
+    if (textAlign === "right") align = "right";
+
+    slide.addText(element.textContent.trim(), {
+      ...bounds,
+      fontSize: getFontSize(element),
+      color: getTextColor(element),
+      bold: isBold(element),
+      italic: isItalic(element),
+      align,
+      valign: "top",
+    });
+  }
+
 
   const exportAllIframesToPPT = async () => {
     if (!containerRef.current) return;
-    
+
     setDownloadLoading(true);
-    
+
     try {
       const pptx = new PptxGenJS();
-      
-      // Set default slide size (16:9)
-      pptx.layout = 'LAYOUT_16x9';
-      
+      pptx.layout = "LAYOUT_16x9";
+
       const iframes = containerRef.current.querySelectorAll("iframe");
 
       for (let i = 0; i < iframes.length; i++) {
         const iframe = iframes[i] as HTMLIFrameElement;
-        const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-        if (!iframeDoc) {
-          console.warn(`⚠️ Cannot access iframe ${i + 1} document`);
-          continue;
-        }
+        const doc = iframe.contentDocument;
+        if (!doc) continue;
 
-        const slideContainer = iframeDoc.querySelector("body > div") || iframeDoc.body;
-        if (!slideContainer) {
-          console.warn(`⚠️ No content found in iframe ${i + 1}`);
-          continue;
-        }
+        const slideContainer =
+          doc.querySelector("body > div") || doc.body;
+        if (!slideContainer) continue;
 
-        console.log(`Exporting slide ${i + 1}...`);
+        const slide = pptx.addSlide();
 
-        try {
-          const slide = pptx.addSlide();
-
-          // Add background color if exists
-          const bgColor = getBackgroundColor(slideContainer as HTMLElement);
-          if (bgColor) {
-            slide.background = { color: bgColor };
-          }
-
-          // Process all text elements (h1, h2, h3, h4, h5, h6, p, span, li, etc.)
-          const textElements = slideContainer.querySelectorAll(
-            'h1, h2, h3, h4, h5, h6, p, span, li, button, a, label'
+        // 1️⃣ BACKGROUNDS FIRST
+        const allDivs = slideContainer.querySelectorAll("div");
+        allDivs.forEach((div) => {
+          addShapeElement(
+            slide,
+            div as HTMLElement,
+            slideContainer as HTMLElement
           );
-          
-          textElements.forEach((element) => {
-            const htmlElement = element as HTMLElement;
-            // Skip empty elements or elements that are children of other text elements
-            if (!htmlElement.textContent?.trim()) return;
-            
-            // Only process if this is a leaf text node (no text children)
-            const hasTextChildren = Array.from(htmlElement.children).some(
-              child => child.textContent?.trim()
-            );
-            
-            if (!hasTextChildren) {
-              addTextElement(slide, htmlElement, slideContainer as HTMLElement);
-            }
-          });
+        });
 
-          // Process images
-          const images = slideContainer.querySelectorAll('img');
-          for (const img of Array.from(images)) {
-            await addImageElement(slide, img as HTMLImageElement, slideContainer as HTMLElement);
-          }
-
-          // Process divs with background colors as shapes
-          const divs = slideContainer.querySelectorAll('div');
-          divs.forEach((div) => {
-            const htmlDiv = div as HTMLElement;
-            const bgColor = getBackgroundColor(htmlDiv);
-            // Only add as shape if it has a background and no text content
-            if (bgColor && !htmlDiv.textContent?.trim()) {
-              addShapeElement(slide, htmlDiv, slideContainer as HTMLElement);
-            }
-          });
-
-          console.log(`✅ Slide ${i + 1} exported as editable content`);
-          
-        } catch (slideError) {
-          console.error(`❌ Error exporting slide ${i + 1}:`, slideError);
-          toast.error(`Failed to export slide ${i + 1}. Continuing...`);
-          
-          // Create fallback slide
-          const slide = pptx.addSlide();
-          slide.addText(`Slide ${i + 1} - Export Failed`, {
-            x: 1,
-            y: 2,
-            w: 8,
-            h: 1,
-            fontSize: 24,
-            color: '999999',
-            align: 'center'
-          });
+        // 2️⃣ IMAGES
+        const images = slideContainer.querySelectorAll("img");
+        for (const img of Array.from(images)) {
+          await addImageElement(
+            slide,
+            img as HTMLImageElement,
+            slideContainer as HTMLElement
+          );
         }
+
+        // 3️⃣ TEXT LAST
+        const textElements = slideContainer.querySelectorAll(
+          "h1, h2, h3, h4, h5, h6, p, span, li"
+        );
+
+        textElements.forEach((el) => {
+          addTextElement(
+            slide,
+            el as HTMLElement,
+            slideContainer as HTMLElement
+          );
+        });
       }
 
-      await pptx.writeFile({ fileName: "MyProjectSlides_Editable.pptx" });
-      toast.success('Editable PowerPoint exported successfully!');
-      
+      await pptx.writeFile({
+        fileName: "MyProjectSlides_Editable.pptx",
+      });
+
+      toast.success("Editable PowerPoint exported successfully!");
     } catch (error) {
-      console.error("❌ PPT Export failed:", error);
-      toast.error('Failed to export PowerPoint. Please try again.');
+      console.error("Export failed:", error);
+      toast.error("Failed to export PowerPoint.");
     } finally {
       setDownloadLoading(false);
     }
