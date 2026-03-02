@@ -1,13 +1,41 @@
 {
   "name": "ppt-gen",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
+  "description": "AI-powered PowerPoint presentation generator using React, TypeScript, and Gemini AI",
+  "author": "Your Name <your.email@example.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/ppt-gen.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-username/ppt-gen/issues"
+  },
+  "homepage": "https://github.com/your-username/ppt-gen#readme",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  },
+  "keywords": [
+    "react",
+    "typescript",
+    "powerpoint",
+    "ai",
+    "gemini",
+    "presentation",
+    "pptx",
+    "firebase",
+    "tailwindcss"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "lint:fix": "eslint . --fix",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.59.3",

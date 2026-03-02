@@ -304,13 +304,22 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
 
     try {
       const customEndpoint = import.meta.env.VITE_CUSTOM_LLM_ENDPOINT;
+      const openRouterKey = import.meta.env.VITE_OPENROUTER_API_KEY;
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+
+      // Add OpenRouter authorization if API key is configured
+      if (openRouterKey) {
+        headers["Authorization"] = `Bearer ${openRouterKey}`;
+      }
+
       const response = await fetch(`${customEndpoint}/chat/completions`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers,
         body: JSON.stringify({
-          model: "default-model",
+          model: "stepfun/step-3.5-flash:free",
           messages: [{ role: "user", content: prompt }, { role: "user", content: "/no_think"}],
           stream: false,
         }),
