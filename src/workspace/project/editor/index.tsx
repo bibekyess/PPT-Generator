@@ -27,6 +27,7 @@ function Editor() {
   const [slidesUpdatedAt, setSlidesUpdatedAt] = useState<number>();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [downloadLoading, setDownloadLoading] = useState<boolean>(false);
+  const [activeSlideIndex, setActiveSlideIndex] = useState<number | null>(null);
 
   // Fetch project details on mount
   useEffect(() => {
@@ -294,6 +295,8 @@ function Editor() {
               key={index}
               colors={projectDetail?.designStyle?.colors ?? null}
               onUpdateSlider={updateSliderCode}
+              isActive={activeSlideIndex === index}
+              onActivate={setActiveSlideIndex}
             />
           ))}
         </div>

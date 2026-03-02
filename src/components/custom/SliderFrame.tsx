@@ -1,6 +1,6 @@
 import { DEFAULT_HTML_TEMPLATE } from "@/configs/prompts";
 import type { DesignColors } from "@/interface/types"
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import FloatingActionTool from "./FloatingActionTool";
 
 
@@ -9,7 +9,9 @@ type SliderFrameProps = {
   index: number,
   slide: { code: string },
   colors: DesignColors | null,
-  onUpdateSlider: (index: number, updateSlideCode: string) => void
+  onUpdateSlider: (index: number, updateSlideCode: string) => void,
+  isActive: boolean,
+  onActivate: (index: number) => void
 }
 
 const IFRAME_ROOT_ID = "__ppt_slide_root__";
@@ -39,8 +41,8 @@ function getCleanInnerHTML(doc: Document): string {
   return html;
 }
 
-function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps) {
-  
+function SliderFrame({ index, slide, colors, onUpdateSlider, isActive, onActivate }: SliderFrameProps) {
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const selectedElRef = useRef<HTMLElement | null>(null);
@@ -50,6 +52,11 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
 
   const [ cardPosition, setCardPosition ] = useState<{x: number, y: number} | null>(null);
   const [ loading, setLoading ] = useState(false);
+
+  // Track if this slide is currently active (has selection)
+  const isSlideActiveRef = useRef(false);
+  // Track if we're in the middle of an AI operation (to prevent blur from firing)
+  const isProcessingAIRef = useRef(false);
 
   const iframeBootstrapHtml = useMemo(() => {
     const safeColors = JSON.stringify(colors ?? {});
@@ -100,15 +107,16 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
 
   // Helper: deselect whatever is currently selected, cleaning up all visual
   // indicators and DOM attributes. Safe to call even when nothing is selected.
-  const clearSelection = () => {
+  const clearSelection = useCallback(() => {
     const el = selectedElRef.current;
-    if (el) {
+    if (el && el.parentNode) {
       el.style.outline = "";
       el.removeAttribute("contenteditable");
     }
     selectedElRef.current = null;
+    isSlideActiveRef.current = false;
     setCardPosition(null);
-  };
+  }, []);
   
   useEffect(() => {
       const iframe = iframeRef.current;
@@ -128,12 +136,14 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
         if (tag === "html" || tag === "body") return null;
         if (el.id === IFRAME_ROOT_ID) return null;
 
-        // For non-text elements, try to select a sensible parent.
+        // For images and SVG elements, return the element itself (not parent)
+        // The AI will regenerate the entire element including its wrapper
         if (["img", "svg", "path"].includes(tag)) {
-          const parent =
-            (el.closest("p,span,div,h1,h2,h3,h4,h5,h6,li,button") as HTMLElement | null) ??
-            el.parentElement;
-          return parent ?? el;
+          // For path elements, select the parent SVG instead
+          if (tag === "path") {
+            return el.closest("svg") as HTMLElement | null ?? el;
+          }
+          return el;
         }
 
         return el;
@@ -157,6 +167,10 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
       };
 
       const handleClick = (e: MouseEvent) => {
+          // Notify parent that this slide is now active
+          onActivate(index);
+          isSlideActiveRef.current = true;
+
           const rawTarget = e.target as HTMLElement;
           const target = pickEditableTarget(rawTarget);
           if (!target) return;
@@ -181,8 +195,13 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           // Select the new element.
           selectedElRef.current = target;
           target.style.outline = "2px solid blue";
-          target.setAttribute("contenteditable", "true");
-          target.focus();
+
+          // Only set contenteditable for text elements, not images
+          const targetTag = target.tagName?.toLowerCase?.() ?? "";
+          if (!["img", "svg"].includes(targetTag)) {
+            target.setAttribute("contenteditable", "true");
+            target.focus();
+          }
 
           // Calculate position relative to the wrapper div, not the viewport,
           // so the FloatingActionTool is positioned correctly even after scroll.
@@ -200,6 +219,9 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
       };
 
       const handleBlur = () => {
+          // Skip if we're processing an AI change (prevents stale saves)
+          if (isProcessingAIRef.current) return;
+
           const selectedEl = selectedElRef.current;
           if (selectedEl) {
               // Strip outlines before capturing HTML so they don't get baked in.
@@ -248,7 +270,7 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           // (e.g. when iframeBootstrapHtml changes and the doc is rewritten).
           selectedElRef.current = null;
       };
-  }, [iframeBootstrapHtml, index, onUpdateSlider]);
+  }, [iframeBootstrapHtml, index, onUpdateSlider, onActivate, clearSelection]);
 
   // Mark iframe ready when it signals readiness or when the iframe load event fires.
   useEffect(() => {
@@ -260,6 +282,13 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  // Clear selection when this slide becomes inactive (user clicked another slide)
+  useEffect(() => {
+    if (!isActive && isSlideActiveRef.current) {
+      clearSelection();
+    }
+  }, [isActive, clearSelection]);
 
   // Stream updates into the iframe without reloading it (throttled to animation frames).
   useEffect(() => {
@@ -276,10 +305,20 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
 
   const handleAIChange = async (userAIPrompt: string) => {
     setLoading(true);
+    isProcessingAIRef.current = true;
     const iframe = iframeRef.current;
     const selectedEl = selectedElRef.current;
 
     if (!selectedEl || !iframe) {
+      console.warn("handleAIChange: No selected element or iframe");
+      setLoading(false);
+      return;
+    }
+
+    // Verify the selected element is still in the DOM (not detached)
+    if (!selectedEl.parentNode || !iframe.contentDocument?.contains(selectedEl)) {
+      console.warn("handleAIChange: Selected element is no longer in DOM");
+      clearSelection();
       setLoading(false);
       return;
     }
@@ -341,6 +380,14 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
 
       console.log(`Generated HTML: ${newHTML}`);
 
+      // Re-verify the selected element is still valid before replacing
+      if (!selectedEl.parentNode || !iframe.contentDocument?.contains(selectedEl)) {
+        console.warn("handleAIChange: Selected element was removed during AI call");
+        clearSelection();
+        setLoading(false);
+        return;
+      }
+
       const tempDiv = iframe.contentDocument?.createElement("div");
       if (tempDiv) {
         tempDiv.innerHTML = newHTML;
@@ -357,19 +404,27 @@ function SliderFrame({ index, slide, colors, onUpdateSlider }: SliderFrameProps)
           // Point the ref at the new node and apply selection styling to it.
           selectedElRef.current = newNode;
           newNode.style.outline = "2px solid blue";
-          newNode.setAttribute("contenteditable", "true");
 
-          console.log(`Element replaced successfully!`)
+          // Only set contenteditable for text elements, not images
+          const newNodeTag = newNode.tagName?.toLowerCase?.() ?? "";
+          if (!["img", "svg"].includes(newNodeTag)) {
+            newNode.setAttribute("contenteditable", "true");
+          }
+
+          console.log(`Element replaced successfully! New element tag: ${newNodeTag}`);
 
           // Save the updated HTML (outlines already stripped on the old node;
           // getCleanInnerHTML will strip the new selection outline too).
           const updatedCode = getCleanInnerHTML(iframe.contentDocument!);
           onUpdateSlider(index, updatedCode);
+        } else {
+          console.warn("handleAIChange: Could not create new node or parent is missing. newNode:", newNode, "parentNode:", selectedEl.parentNode);
         }
       }
     } catch (err) {
       console.error("AI generation failed:", err);
     } finally {
+      isProcessingAIRef.current = false;
       setLoading(false);
     }
   };
