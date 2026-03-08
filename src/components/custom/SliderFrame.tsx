@@ -343,31 +343,41 @@ function SliderFrame({ index, slide, colors, onUpdateSlider, isActive, onActivat
 
     try {
       const customEndpoint = import.meta.env.VITE_CUSTOM_LLM_ENDPOINT;
-      const openRouterKey = import.meta.env.VITE_OPENROUTER_API_KEY;
+      const llmAPIKey = import.meta.env.VITE_LLM_API_KEY;
 
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
+      let newHTML: string;
 
-      // Add OpenRouter authorization if API key is configured
-      if (openRouterKey) {
-        headers["Authorization"] = `Bearer ${openRouterKey}`;
+      if (customEndpoint && llmAPIKey) {
+        // Use custom OpenAI-compatible LLM endpoint
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+
+        // Add OpenRouter authorization if API key is configured
+        if (llmAPIKey) {
+          headers["Authorization"] = `Bearer ${llmAPIKey}`;
+        }
+
+        const response = await fetch(`${customEndpoint}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: "stepfun/step-3.5-flash:free",
+            messages: [{ role: "user", content: prompt }, { role: "user", content: "/no_think"}],
+            stream: false,
+          }),
+        });
+
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+        const apiResult = await response.json();
+        newHTML = (apiResult.choices?.[0]?.message?.content ?? "").trim();
+      } else {
+        // Fallback to Firebase AI (Gemini)
+        const { geminiModel } = await import('@/configs/firebaseConfig');
+        const result = await geminiModel.generateContent(prompt);
+        const response = result.response;
+        newHTML = response.text().trim();
       }
-
-      const response = await fetch(`${customEndpoint}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: "stepfun/step-3.5-flash:free",
-          messages: [{ role: "user", content: prompt }, { role: "user", content: "/no_think"}],
-          stream: false,
-        }),
-      });
-
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      const apiResult = await response.json();
-
-      let newHTML = (apiResult.choices?.[0]?.message?.content ?? "").trim();
 
       // Remove <think>...</think> blocks (Qwen thinking models).
       newHTML = newHTML.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();

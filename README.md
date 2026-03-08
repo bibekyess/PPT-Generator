@@ -1,6 +1,6 @@
 # PPT-Gen
 
-An AI-powered PowerPoint presentation generator that transforms your ideas into professional slides using Gemini AI.
+An AI-powered PowerPoint presentation generator that transforms your ideas into professional slides using any OpenAI-compatible LLM.
 
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript)](https://www.typescriptlang.org/)
@@ -10,7 +10,7 @@ An AI-powered PowerPoint presentation generator that transforms your ideas into 
 
 ## Features
 
-- **AI-Powered Outline Generation**: Enter a topic and let Gemini AI create a structured presentation outline
+- **AI-Powered Outline Generation**: Enter a topic and let AI create a structured presentation outline
 - **Smart Slide Generation**: Automatically generates visually appealing HTML slides with Tailwind CSS styling
 - **Multiple Design Themes**: Choose from various pre-designed templates (Modern, Minimalist, Dark, Pastel, Professional, Tech)
 - **Real-time Editing**: Edit slide content inline with live preview
@@ -58,7 +58,7 @@ graph TB
 | **Styling** | Tailwind CSS v4, shadcn/ui |
 | **Authentication** | Clerk |
 | **Database** | Firebase Firestore |
-| **AI/ML** | Gemini 2.5 Flash (via Firebase AI) |
+| **AI/ML** | Any OpenAI-compatible LLM (Gemini, OpenAI, OpenRouter, vLLM, etc.) |
 | **Export** | PptxGenJS |
 | **State Management** | React Context API |
 | **Routing** | React Router v7 |
@@ -114,7 +114,7 @@ src/
 - npm or yarn
 - Firebase project
 - Clerk account
-- Google AI Studio API key (for Gemini)
+- LLM API key (Gemini, OpenAI, OpenRouter, or any OpenAI-compatible endpoint)
 
 ### Installation
 
@@ -155,7 +155,8 @@ src/
 | `VITE_FIREBASE_MESSAGING_SENDER_ID` | Firebase messaging sender ID | Yes |
 | `VITE_FIREBASE_APP_ID` | Firebase app ID | Yes |
 | `VITE_DUMMY_MODE` | Enable dummy data mode (true/false) | No |
-| `VITE_CUSTOM_LLM_ENDPOINT` | Custom LLM API endpoint URL | No |
+| `VITE_CUSTOM_LLM_ENDPOINT` | Custom LLM API endpoint URL (OpenAI-compatible) | No |
+| `VITE_LLM_API_KEY` | API key for custom LLM endpoint | No |
 
 See `.env.example` for a template.
 
@@ -185,7 +186,7 @@ See `.env.example` for a template.
 1. User enters prompt and slide count in **PromptBox**
 2. Project is created in Firestore with initial data
 3. User is redirected to **Outline** page
-4. If no outline exists, Gemini AI generates one based on the prompt
+4. If no outline exists, AI generates one based on the prompt
 5. User can edit outline and select design style
 6. On "Generate Slides", user is redirected to **Editor** page
 7. Editor calls custom vLLM endpoint to generate HTML for each slide
@@ -195,15 +196,23 @@ See `.env.example` for a template.
 
 ## API Integration
 
-### Gemini AI (Firebase AI)
-- **Model**: gemini-2.5-flash-lite
-- **Usage**: Outline generation
-- **Location**: `src/workspace/project/outline/index.tsx`
+### LLM Configuration
 
-### Custom vLLM Endpoint
-- **Purpose**: Slide HTML generation with streaming
-- **Format**: OpenAI-compatible API
-- **Location**: `src/workspace/project/editor/index.tsx`
+The application supports any OpenAI-compatible LLM endpoint. Configure it using:
+
+- **`VITE_CUSTOM_LLM_ENDPOINT`**: Your LLM API endpoint URL (e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`)
+- **`VITE_LLM_API_KEY`**: Your API key for the LLM service
+
+**Supported Providers:**
+- OpenAI (GPT-4, GPT-3.5)
+- Google Gemini (via OpenAI-compatible endpoint)
+- OpenRouter (access to multiple models)
+- Self-hosted vLLM endpoints
+- Any other OpenAI-compatible API
+
+**Usage Locations:**
+- **Outline Generation**: `src/workspace/project/outline/index.tsx`
+- **Slide Generation**: `src/workspace/project/editor/index.tsx` (with streaming support)
 
 ## Scripts
 
@@ -223,8 +232,7 @@ Please read [CONTRIBUTING.md](docs/CONTRIBUTING.md) for guidelines on how to con
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
-
+- This project is inspired from the youtube tutorial from TubeGuruji channel: [https://youtu.be/lJbIs8_5aqU?si=xUNVF5MACDENCGDQ](https://youtu.be/lJbIs8_5aqU?si=xUNVF5MACDENCGDQ)
 - [shadcn/ui](https://ui.shadcn.com/) for the beautiful UI components
 - [PptxGenJS](https://gitbrent.github.io/PptxGenJS/) for PowerPoint generation
-- [Gemini AI](https://deepmind.google/technologies/gemini/) for AI capabilities
 - [Clerk](https://clerk.com/) for authentication

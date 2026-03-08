@@ -52,110 +52,129 @@ function Editor() {
   }, [projectId]);
 
   /**
-   * Calls the custom vLLM endpoint to generate slide HTML
-   * Uses streaming for progressive UI updates
+   * Calls the LLM endpoint to generate slide HTML
+   * Uses streaming for progressive UI updates (custom endpoint)
+   * Falls back to Gemini via Firebase AI if no custom endpoint configured
    */
   const vllmSlideCall = useCallback(async (prompt: string, index: number) => {
     try {
       const customEndpoint = import.meta.env.VITE_CUSTOM_LLM_ENDPOINT;
-      const openRouterKey = import.meta.env.VITE_OPENROUTER_API_KEY;
+      const llmAPIKey = import.meta.env.VITE_LLM_API_KEY;
 
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
+      if (customEndpoint && llmAPIKey) {
+        // Use custom OpenAI-compatible LLM endpoint with streaming
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
 
-      // Add OpenRouter authorization if API key is configured
-      if (openRouterKey) {
-        headers["Authorization"] = `Bearer ${openRouterKey}`;
-      }
-
-      const response = await fetch(`${customEndpoint}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: "stepfun/step-3.5-flash:free",
-          messages: [
-            { role: "user", content: prompt },
-            { role: "user", content: "/no_think" },
-          ],
-          stream: true,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-      let fullText = "";
-      let lastUiUpdate = 0;
-      let scheduled = false;
-      let pendingFinalText = "";
-
-      const flush = () => {
-        scheduled = false;
-        lastUiUpdate = Date.now();
-        const finalText = pendingFinalText;
-        setSliders((prev: Sliders[]) => {
-          const updated = prev ? [...prev] : [];
-          updated[index] = { code: finalText };
-          return updated;
-        });
-      };
-
-      const scheduleFlush = () => {
-        if (scheduled) return;
-        scheduled = true;
-        if (typeof window !== "undefined" && "requestAnimationFrame" in window) {
-          window.requestAnimationFrame(flush);
-        } else {
-          setTimeout(flush, 0);
+        // Add OpenRouter authorization if API key is configured
+        if (llmAPIKey) {
+          headers["Authorization"] = `Bearer ${llmAPIKey}`;
         }
-      };
 
-      while (true) {
-        const { done, value } = await reader!.read();
-        if (done) break;
+        const response = await fetch(`${customEndpoint}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: "stepfun/step-3.5-flash:free",
+            messages: [
+              { role: "user", content: prompt },
+              { role: "user", content: "/no_think" },
+            ],
+            stream: true,
+          }),
+        });
 
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n").filter((line) => line.trim() !== "");
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
 
-        for (const line of lines) {
-          const message = line.replace(/^data: /, "");
-          if (message === "[DONE]") break;
+        const reader = response.body?.getReader();
+        const decoder = new TextDecoder();
+        let fullText = "";
+        let lastUiUpdate = 0;
+        let scheduled = false;
+        let pendingFinalText = "";
 
-          try {
-            const parsed = JSON.parse(message);
-            const content = parsed.choices[0].delta.content;
+        const flush = () => {
+          scheduled = false;
+          lastUiUpdate = Date.now();
+          const finalText = pendingFinalText;
+          setSliders((prev: Sliders[]) => {
+            const updated = prev ? [...prev] : [];
+            updated[index] = { code: finalText };
+            return updated;
+          });
+        };
 
-            if (content) {
-              fullText += content;
-              const finalText = fullText
-                .replace(/```html/g, "")
-                .replace(/```/g, "")
-                .trim();
+        const scheduleFlush = () => {
+          if (scheduled) return;
+          scheduled = true;
+          if (typeof window !== "undefined" && "requestAnimationFrame" in window) {
+            window.requestAnimationFrame(flush);
+          } else {
+            setTimeout(flush, 0);
+          }
+        };
 
-              // Throttle UI updates to avoid excessive re-renders
-              pendingFinalText = finalText;
-              if (Date.now() - lastUiUpdate > 120) scheduleFlush();
+        while (true) {
+          const { done, value } = await reader!.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          const lines = chunk.split("\n").filter((line) => line.trim() !== "");
+
+          for (const line of lines) {
+            const message = line.replace(/^data: /, "");
+            if (message === "[DONE]") break;
+
+            try {
+              const parsed = JSON.parse(message);
+              const content = parsed.choices[0].delta.content;
+
+              if (content) {
+                fullText += content;
+                const finalText = fullText
+                  .replace(/```html/g, "")
+                  .replace(/```/g, "")
+                  .trim();
+
+                // Throttle UI updates to avoid excessive re-renders
+                pendingFinalText = finalText;
+                if (Date.now() - lastUiUpdate > 120) scheduleFlush();
+              }
+            } catch {
+              // Partial JSON chunks are expected, ignore and continue
             }
-          } catch {
-            // Partial JSON chunks are expected, ignore and continue
           }
         }
-      }
 
-      // Final flush
-      pendingFinalText = fullText
-        .replace(/```html/g, "")
-        .replace(/```/g, "")
-        .trim();
-      scheduleFlush();
+        // Final flush
+        pendingFinalText = fullText
+          .replace(/```html/g, "")
+          .replace(/```/g, "")
+          .trim();
+        scheduleFlush();
+      } else {
+        // Fallback to Firebase AI (Gemini) - non-streaming
+        const { geminiModel } = await import('@/configs/firebaseConfig');
+        const result = await geminiModel.generateContent(prompt);
+        const response = result.response;
+        const text = response.text()
+          .replace(/```html/g, "")
+          .replace(/```/g, "")
+          .trim();
+
+        setSliders((prev: Sliders[]) => {
+          const updated = prev ? [...prev] : [];
+          updated[index] = { code: text };
+          return updated;
+        });
+      }
 
       console.log("✅ Slide", index + 1, "complete");
     } catch (error) {
-      console.error("❌ Error calling vLLM for slide", index + 1, error);
+      console.error("❌ Error calling LLM for slide", index + 1, error);
     }
   }, []);
 

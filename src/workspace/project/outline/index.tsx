@@ -2,7 +2,7 @@ import CreateLimitDialog from "@/components/custom/CreateLimitDialog";
 import OutlineSection from "@/components/custom/OutlineSection";
 import SliderStyle from "@/components/custom/SliderStyle";
 import { Button } from "@/components/ui/button";
-import { firebaseDb, geminiModel } from "@/configs/firebaseConfig";
+import { firebaseDb } from "@/configs/firebaseConfig";
 import { DUMMY_OUTLINE, OUTLINE_PROMPT } from "@/configs/prompts";
 import { useUserDetail } from "@/contexts/user-detail-context";
 import { type DesignStyle, type Outline, type ProjectDetail, type UserDetail } from "@/interface/types";
@@ -38,11 +38,45 @@ function Outline() {
                             .replace('{userInput}', projectData?.userInputPrompt ?? '')
                             .replace('{noOfSliders}', projectData?.noOfSlider ?? '')
 
-            // To generate text output, call generateContent with the text input
-            const result = await geminiModel.generateContent(prompt);
+            // Use custom LLM endpoint if configured, otherwise fallback to Firebase AI
+            const customEndpoint = import.meta.env.VITE_CUSTOM_LLM_ENDPOINT;
+            const apiKey = import.meta.env.VITE_LLM_API_KEY;
 
-            const response = result.response;
-            const text = response.text();
+            let text: string;
+
+            if (customEndpoint && apiKey) {
+                // Use custom OpenAI-compatible LLM endpoint
+                const response = await fetch(`${customEndpoint}/chat/completions`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
+                    },
+                    body: JSON.stringify({
+                        model: 'gpt-3.5-turbo',
+                        messages: [
+                            { role: 'system', content: 'You are a helpful assistant that generates presentation outlines in JSON format.' },
+                            { role: 'user', content: prompt }
+                        ],
+                        temperature: 0.7
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`LLM API error: ${response.status} ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                text = data.choices[0]?.message?.content || '';
+            } else {
+                // Fallback to Firebase AI (Gemini)
+                // Import geminiModel dynamically to avoid errors if not configured
+                const { geminiModel } = await import('@/configs/firebaseConfig');
+                const result = await geminiModel.generateContent(prompt);
+                const response = result.response;
+                text = response.text();
+            }
+
             console.log(text);
             const rawJSON = text.replace('```json', '').replace('```', '');
             const jsonData = JSON.parse(rawJSON);
